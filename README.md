@@ -23,6 +23,14 @@ For usage information, take a look at our [API documentation](https://dclimate.g
 
 You can also see this library used in either our [data ETLs](https://github.com/dClimate/etl-scripts) or [Jupyter notebooks for data analysis](https://github.com/dClimate/jupyter-notebooks).
 
+## Zarr codec compatibility
+
+py-hamt 3.7.1 requires Zarr 3.1.3 through the end of the 3.1 series. If
+your application pins Zarr to 3.0.9, update that pin alongside py-hamt.
+The codec adapters formerly provided by `numcodecs.zarr3` are available from
+`zarr.codecs.numcodecs`. See the
+[Numcodecs codec migration notes](https://numcodecs.readthedocs.io/en/latest/zarr3.html).
+
 # Development Guide
 ## Setting Up
 `py-hamt` uses [uv](https://docs.astral.sh/uv/) for project management. Make sure you install that first.
