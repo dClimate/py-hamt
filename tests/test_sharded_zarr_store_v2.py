@@ -1153,6 +1153,49 @@ async def test_set_pointer_read_only_and_metadata_cache_invalidation() -> None:
 
 
 @pytest.mark.asyncio
+async def test_set_pointer_strips_consolidated_metadata_from_grouped_root() -> None:
+    cas = LocalCIDCAS()
+    store = await ShardedZarrStore.open(
+        cas=cas,
+        read_only=False,
+        chunks_per_shard=1,
+        manifest_version=SHARDED_ZARR_V2,
+    )
+    proto = zarr.core.buffer.default_buffer_prototype()
+    array_metadata = {
+        "zarr_format": 3,
+        "node_type": "array",
+        "shape": [2],
+        "chunk_grid": {
+            "name": "regular",
+            "configuration": {"chunk_shape": [1]},
+        },
+    }
+    await store.set(
+        "group/data/zarr.json",
+        proto.buffer.from_bytes(json.dumps(array_metadata).encode()),
+    )
+    group_metadata = {
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": {"title": "grouped dataset"},
+    }
+    consolidated_metadata = {
+        "kind": "inline",
+        "must_understand": False,
+        "metadata": {"group/data": array_metadata},
+    }
+    root_metadata = {**group_metadata, "consolidated_metadata": consolidated_metadata}
+    pointer = await cas.save(json.dumps(root_metadata).encode(), codec="raw")
+
+    await store.set_pointer("zarr.json", str(pointer))
+
+    stored = await store.get("zarr.json", proto)
+    assert stored is not None
+    assert json.loads(stored.to_bytes()) == group_metadata
+
+
+@pytest.mark.asyncio
 async def test_set_pointer_metadata_registration_is_atomic() -> None:
     cas = LocalCIDCAS()
     store = await ShardedZarrStore.open(
