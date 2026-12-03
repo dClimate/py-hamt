@@ -1,0 +1,168 @@
+{
+  "metadata": {
+    "labels/zarr.json": {
+      "shape": [
+        6
+      ],
+      "data_type": "bytes",
+      "chunk_grid": {
+        "name": "regular",
+        "configuration": {
+          "chunk_shape": [
+            2
+          ]
+        }
+      },
+      "chunk_key_encoding": {
+        "name": "default",
+        "configuration": {
+          "separator": "/"
+        }
+      },
+      "fill_value": [
+        255,
+        128
+      ],
+      "codecs": [
+        {
+          "name": "vlen-bytes",
+          "configuration": {}
+        }
+      ],
+      "attributes": {},
+      "zarr_format": 3,
+      "node_type": "array",
+      "storage_transformers": []
+    },
+    "nested/empty_fill/zarr.json": {
+      "shape": [
+        4
+      ],
+      "data_type": "bytes",
+      "chunk_grid": {
+        "name": "regular",
+        "configuration": {
+          "chunk_shape": [
+            2
+          ]
+        }
+      },
+      "chunk_key_encoding": {
+        "name": "default",
+        "configuration": {
+          "separator": "/"
+        }
+      },
+      "fill_value": [],
+      "codecs": [
+        {
+          "name": "vlen-bytes",
+          "configuration": {}
+        }
+      ],
+      "attributes": {},
+      "zarr_format": 3,
+      "node_type": "array",
+      "storage_transformers": []
+    },
+    "nested/zarr.json": {
+      "attributes": {},
+      "zarr_format": 3,
+      "consolidated_metadata": null,
+      "node_type": "group"
+    },
+    "zarr.json": {
+      "attributes": {
+        "data_type": "bytes"
+      },
+      "zarr_format": 3,
+      "consolidated_metadata": {
+        "kind": "inline",
+        "must_understand": false,
+        "metadata": {
+          "nested": {
+            "attributes": {},
+            "zarr_format": 3,
+            "consolidated_metadata": {
+              "kind": "inline",
+              "must_understand": false,
+              "metadata": {}
+            },
+            "node_type": "group"
+          },
+          "nested/empty_fill": {
+            "shape": [
+              4
+            ],
+            "data_type": "bytes",
+            "chunk_grid": {
+              "name": "regular",
+              "configuration": {
+                "chunk_shape": [
+                  2
+                ]
+              }
+            },
+            "chunk_key_encoding": {
+              "name": "default",
+              "configuration": {
+                "separator": "/"
+              }
+            },
+            "fill_value": [],
+            "codecs": [
+              {
+                "name": "vlen-bytes",
+                "configuration": {}
+              }
+            ],
+            "attributes": {},
+            "zarr_format": 3,
+            "node_type": "array",
+            "storage_transformers": []
+          },
+          "labels": {
+            "shape": [
+              6
+            ],
+            "data_type": "bytes",
+            "chunk_grid": {
+              "name": "regular",
+              "configuration": {
+                "chunk_shape": [
+                  2
+                ]
+              }
+            },
+            "chunk_key_encoding": {
+              "name": "default",
+              "configuration": {
+                "separator": "/"
+              }
+            },
+            "fill_value": [
+              255,
+              128
+            ],
+            "codecs": [
+              {
+                "name": "vlen-bytes",
+                "configuration": {}
+              }
+            ],
+            "attributes": {},
+            "zarr_format": 3,
+            "node_type": "array",
+            "storage_transformers": []
+          }
+        }
+      },
+      "node_type": "group"
+    }
+  },
+  "chunks": {
+    "labels/c/0": "AgAAAAQAAAByYWluAgAAAP+A",
+    "labels/c/1": "AgAAAAAAAAADAAAAaWNl",
+    "nested/empty_fill/c/0": "AgAAAAQAAAByYWluAgAAAP+A"
+  }
+}
