@@ -1849,7 +1849,7 @@ wheels = [
 
 [[package]]
 name = "py-hamt"
-version = "3.7.1"
+version = "4.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "dag-cbor" },

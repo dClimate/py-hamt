@@ -25,7 +25,7 @@ You can also see this library used in either our [data ETLs](https://github.com/
 
 ## Zarr codec compatibility
 
-py-hamt 3.7.1 requires Zarr 3.1.3 through the end of the 3.1 series. If
+py-hamt 4.0.0 requires Zarr 3.1.3 through the end of the 3.1 series. If
 your application pins Zarr to 3.0.9, update that pin alongside py-hamt.
 The codec adapters formerly provided by `numcodecs.zarr3` are available from
 `zarr.codecs.numcodecs`. See the
@@ -34,6 +34,13 @@ The codec adapters formerly provided by `numcodecs.zarr3` are available from
 When reading stores written with Zarr 3.0.9, py-hamt interprets legacy
 byte-string arrays as variable-length bytes under Zarr 3.1. The read
 conversion preserves the original chunks and stored CIDs.
+
+The development suite uses Xarray 2025.10.1. Applications that use Xarray
+with Zarr 3.1 should test their Xarray version. Xarray 2025.4.0 can fail to
+open floating-point arrays with `_FillValue` metadata. Xarray 2025.10.1
+also defaults to `NaN` for unwritten chunks in newly created floating-point
+arrays. Set `fill_value` explicitly in the `to_zarr()` encoding if your
+application depends on zero-filled chunks.
 
 # Development Guide
 ## Setting Up
