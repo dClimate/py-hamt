@@ -31,6 +31,10 @@ The codec adapters formerly provided by `numcodecs.zarr3` are available from
 `zarr.codecs.numcodecs`. See the
 [Numcodecs codec migration notes](https://numcodecs.readthedocs.io/en/latest/zarr3.html).
 
+When reading stores written with Zarr 3.0.9, py-hamt interprets legacy
+byte-string arrays as variable-length bytes under Zarr 3.1. The read
+conversion preserves the original chunks and stored CIDs.
+
 # Development Guide
 ## Setting Up
 `py-hamt` uses [uv](https://docs.astral.sh/uv/) for project management. Make sure you install that first.

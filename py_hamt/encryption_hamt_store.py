@@ -5,6 +5,7 @@ import zarr.core.buffer
 from Crypto.Cipher import ChaCha20_Poly1305
 from Crypto.Random import get_random_bytes
 
+from py_hamt._zarr_metadata import is_zarr_v3_metadata_key, normalize_zarr_v3_metadata
 from py_hamt.hamt import HAMT
 from py_hamt.zarr_hamt_store import ZarrHAMTStore
 
@@ -165,9 +166,7 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
         """@private"""
         try:
             decrypted_val: bytes
-            is_metadata: bool = (
-                len(key) >= 9 and key[-9:] == "zarr.json"
-            )  # if path ends with zarr.json
+            is_metadata = is_zarr_v3_metadata_key(key)
 
             if is_metadata and key in self.metadata_read_cache:
                 decrypted_val = self.metadata_read_cache[key]
@@ -177,6 +176,7 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
                 )  # We know values received will always be bytes since we only store bytes in the HAMT
                 decrypted_val = self._decrypt(raw_val)
                 if is_metadata:
+                    decrypted_val = normalize_zarr_v3_metadata(decrypted_val)
                     self.metadata_read_cache[key] = decrypted_val
             return prototype.buffer.from_bytes(decrypted_val)
         except KeyError:
@@ -192,4 +192,4 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
         encrypted_bytes = self._encrypt(raw_bytes)
         await self.hamt.set(key, encrypted_bytes)
         if key in self.metadata_read_cache:
-            self.metadata_read_cache[key] = raw_bytes
+            self.metadata_read_cache[key] = normalize_zarr_v3_metadata(raw_bytes)

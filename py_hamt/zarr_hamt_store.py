@@ -10,6 +10,8 @@ from zarr.core.common import BytesLike
 from py_hamt.hamt import HAMT
 
 from . import instrumentation
+from ._zarr_metadata import is_zarr_v3_metadata_key, normalize_zarr_v3_metadata
+from .store_httpx import _slice_requested_range
 
 
 class ZarrHAMTStore(zarr.abc.store.Store):
@@ -160,29 +162,23 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         ):
             started_at = time.perf_counter()
             hit = False
-            is_metadata = len(key) >= 9 and key[-9:] == "zarr.json"
+            is_metadata = is_zarr_v3_metadata_key(key)
             try:
-                val: bytes
-                # do len check to avoid indexing into overly short strings, 3.12 does not throw errors but we dont know if other versions will
-                # if path ends with zarr.json
-
-                if (
-                    is_metadata
-                    and byte_range is None
-                    and key in self.metadata_read_cache
-                ):
-                    val = self.metadata_read_cache[key]
+                offset, length, suffix = self._map_byte_request(byte_range)
+                if is_metadata:
+                    metadata = self.metadata_read_cache.get(key)
+                    if metadata is None:
+                        raw_metadata = cast(bytes, await self.hamt.get(key))
+                        metadata = normalize_zarr_v3_metadata(raw_metadata)
+                        self.metadata_read_cache[key] = metadata
+                    val = _slice_requested_range(metadata, offset, length, suffix)
                 else:
-                    offset, length, suffix = self._map_byte_request(byte_range)
                     val = cast(
                         bytes,
                         await self.hamt.get(
                             key, offset=offset, length=length, suffix=suffix
                         ),
                     )  # We know values received will always be bytes since we only store bytes in the HAMT
-                    if is_metadata and byte_range is None:
-                        self.metadata_read_cache[key] = val
-
                 hit = True
                 return prototype.buffer.from_bytes(val)
             except KeyError:
@@ -241,7 +237,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         raw_bytes = value.to_bytes()
         await self.hamt.set(key, raw_bytes)
         if key in self.metadata_read_cache:
-            self.metadata_read_cache[key] = raw_bytes
+            self.metadata_read_cache[key] = normalize_zarr_v3_metadata(raw_bytes)
 
     async def set_if_not_exists(self, key: str, value: zarr.core.buffer.Buffer) -> None:
         """@private"""

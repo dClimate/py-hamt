@@ -30,7 +30,8 @@ from zarr.abc.store import OffsetByteRequest, RangeByteRequest, SuffixByteReques
 from zarr.core.common import BytesLike
 
 from . import instrumentation
-from .store_httpx import ContentAddressedStore
+from ._zarr_metadata import is_zarr_v3_metadata_key, normalize_zarr_v3_metadata
+from .store_httpx import ContentAddressedStore, _slice_requested_range
 
 SHARDED_ZARR_V1 = "sharded_zarr_v1"
 SHARDED_ZARR_V2 = "sharded_zarr_v2"
@@ -2208,14 +2209,15 @@ class ShardedZarrStore(zarr.abc.store.Store):
                     metadata_cid_obj = self._root_obj["metadata"].get(lookup_key)
                     if metadata_cid_obj is None:
                         return None
+                    is_v3_metadata = is_zarr_v3_metadata_key(lookup_key)
+                    cacheable = is_v3_metadata or byte_range is None
                     data = (
-                        self._metadata_read_cache.get(lookup_key)
-                        if byte_range is None
-                        else None
+                        self._metadata_read_cache.get(lookup_key) if cacheable else None
                     )
+                    request_range = self._map_byte_request(byte_range)
                     if data is None:
-                        req_offset, req_length, req_suffix = self._map_byte_request(
-                            byte_range
+                        req_offset, req_length, req_suffix = (
+                            (None, None, None) if is_v3_metadata else request_range
                         )
                         data = await self.cas.load(
                             metadata_cid_obj,
@@ -2223,8 +2225,12 @@ class ShardedZarrStore(zarr.abc.store.Store):
                             length=req_length,
                             suffix=req_suffix,
                         )
-                    if byte_range is None:
-                        self._metadata_read_cache[lookup_key] = data
+                        if is_v3_metadata:
+                            data = normalize_zarr_v3_metadata(data)
+                        if cacheable:
+                            self._metadata_read_cache[lookup_key] = data
+                    if is_v3_metadata:
+                        data = _slice_requested_range(data, *request_range)
                     hit = True
                     return prototype.buffer.from_bytes(data)
 
@@ -2326,7 +2332,11 @@ class ShardedZarrStore(zarr.abc.store.Store):
                 raise TypeError("ShardedZarrStore requires CAS.save to return CIDs.")
             await self._set_pointer_cid(key, data_cid_obj, register_metadata=False)
             if parsed_chunk is None:
-                self._metadata_read_cache[key] = raw_data_bytes
+                self._metadata_read_cache[key] = (
+                    normalize_zarr_v3_metadata(raw_data_bytes)
+                    if is_zarr_v3_metadata_key(key)
+                    else raw_data_bytes
+                )
         except Exception as e:
             raise RuntimeError(f"Failed to save data for key {key}: {e}") from e
         return None  # type: ignore[return-value]
@@ -2866,7 +2876,9 @@ class ShardedZarrStore(zarr.abc.store.Store):
         )
 
         self._root_obj["metadata"][zarr_metadata_key] = new_zarr_metadata_cid
-        self._metadata_read_cache[zarr_metadata_key] = new_zarr_metadata_bytes
+        self._metadata_read_cache[zarr_metadata_key] = normalize_zarr_v3_metadata(
+            new_zarr_metadata_bytes
+        )
         if self._manifest_version == SHARDED_ZARR_V2:
             await self._register_array_metadata_from_bytes(
                 zarr_metadata_key, new_zarr_metadata_bytes
