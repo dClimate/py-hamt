@@ -1,6 +1,7 @@
 import asyncio
 import time
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import dataclass, field
 from typing import Optional, cast
 
 import zarr.abc.store
@@ -12,6 +13,12 @@ from py_hamt.hamt import HAMT
 from . import instrumentation
 from ._zarr_metadata import is_zarr_v3_metadata_key, normalize_zarr_v3_metadata
 from .store_httpx import _slice_requested_range
+
+
+@dataclass
+class _MetadataReadCache:
+    entries: dict[str, bytes] = field(default_factory=dict)
+    revision: int = 0
 
 
 class ZarrHAMTStore(zarr.abc.store.Store):
@@ -83,8 +90,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         Once done with write operations, the hamt can be set to read only mode as usual to get your root node ID.
         """
 
-        self.metadata_read_cache: dict[str, bytes] = {}
-        """@private"""
+        self._metadata_read_cache = _MetadataReadCache()
 
     def _map_byte_request(
         self, byte_range: Optional[zarr.abc.store.ByteRequest]
@@ -121,7 +127,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         clone that presents the requested read‑only status.
 
         The clone **shares** the same :class:`~py_hamt.hamt.HAMT`
-        instance; no flushing, network traffic or async work is done.
+        instance and metadata cache; no flushing, network traffic or async work is done.
         """
         # Fast path
         if read_only == self.read_only:
@@ -134,7 +140,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         # Copy attributes that matter
         clone.hamt = self.hamt  # Share the HAMT
         clone._forced_read_only = read_only
-        clone.metadata_read_cache = self.metadata_read_cache.copy()
+        clone._metadata_read_cache = self._metadata_read_cache
 
         # Re‑initialise the zarr base class so that Zarr sees the flag
         zarr.abc.store.Store.__init__(clone, read_only=read_only)
@@ -145,6 +151,31 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         if not isinstance(other, ZarrHAMTStore):
             return False
         return self.hamt.root_node_id == other.hamt.root_node_id
+
+    async def _read_metadata(
+        self, key: str, decode: Callable[[bytes], bytes] | None = None
+    ) -> bytes:
+        cache = self._metadata_read_cache
+        metadata = cache.entries.get(key)
+        if metadata is None:
+            revision = cache.revision
+            raw = cast(bytes, await self.hamt.get(key))
+            metadata = normalize_zarr_v3_metadata(
+                raw if decode is None else decode(raw)
+            )
+            if cache.revision == revision:
+                cache.entries[key] = metadata
+        return metadata
+
+    def _update_metadata_cache(self, key: str, data: bytes | None) -> None:
+        if not is_zarr_v3_metadata_key(key):
+            return
+        cache = self._metadata_read_cache
+        cache.revision += 1
+        if data is None:
+            cache.entries.pop(key, None)
+        elif key in cache.entries:
+            cache.entries[key] = normalize_zarr_v3_metadata(data)
 
     async def get(
         self,
@@ -166,11 +197,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
             try:
                 offset, length, suffix = self._map_byte_request(byte_range)
                 if is_metadata:
-                    metadata = self.metadata_read_cache.get(key)
-                    if metadata is None:
-                        raw_metadata = cast(bytes, await self.hamt.get(key))
-                        metadata = normalize_zarr_v3_metadata(raw_metadata)
-                        self.metadata_read_cache[key] = metadata
+                    metadata = await self._read_metadata(key)
                     val = _slice_requested_range(metadata, offset, length, suffix)
                 else:
                     val = cast(
@@ -236,8 +263,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
 
         raw_bytes = value.to_bytes()
         await self.hamt.set(key, raw_bytes)
-        if key in self.metadata_read_cache:
-            self.metadata_read_cache[key] = normalize_zarr_v3_metadata(raw_bytes)
+        self._update_metadata_cache(key, raw_bytes)
 
     async def set_if_not_exists(self, key: str, value: zarr.core.buffer.Buffer) -> None:
         """@private"""
@@ -265,7 +291,7 @@ class ZarrHAMTStore(zarr.abc.store.Store):
         # Sometimes zarr v3 calls deletes on keys that don't exist (or have already been deleted) for some reason, probably concurrency issues
         except KeyError:
             pass
-        self.metadata_read_cache.pop(key, None)
+        self._update_metadata_cache(key, None)
 
     @property
     def supports_listing(self) -> bool:

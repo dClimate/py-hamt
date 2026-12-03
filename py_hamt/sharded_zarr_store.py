@@ -2227,7 +2227,11 @@ class ShardedZarrStore(zarr.abc.store.Store):
                         )
                         if is_v3_metadata:
                             data = normalize_zarr_v3_metadata(data)
-                        if cacheable:
+                        if (
+                            cacheable
+                            and self._root_obj["metadata"].get(lookup_key)
+                            == metadata_cid_obj
+                        ):
                             self._metadata_read_cache[lookup_key] = data
                     if is_v3_metadata:
                         data = _slice_requested_range(data, *request_range)

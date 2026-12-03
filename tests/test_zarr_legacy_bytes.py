@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from pathlib import Path
@@ -6,6 +7,7 @@ from typing import Literal
 import dag_cbor
 import numpy as np
 import pytest
+from dag_cbor.ipld import IPLDKind
 from testing_utils import CIDInMemoryCAS
 from zarr.abc.store import OffsetByteRequest, RangeByteRequest, SuffixByteRequest
 from zarr.api.asynchronous import open_array, open_group
@@ -134,3 +136,87 @@ async def test_reads_legacy_byte_arrays(
 )
 def test_preserves_metadata_outside_legacy_byte_format(metadata: bytes) -> None:
     assert normalize_zarr_v3_metadata(metadata) == metadata
+
+
+@pytest.mark.parametrize(
+    ("kind", "byte_range"),
+    [
+        ("sharded-v2", None),
+        ("sharded-v2", RangeByteRequest(0, 20)),
+        ("hamt", RangeByteRequest(0, 20)),
+        ("encrypted", None),
+    ],
+)
+async def test_in_flight_metadata_read_cannot_cache_a_replaced_value(
+    kind: StoreKind,
+    byte_range: RangeByteRequest | None,
+    legacy_entries: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cas = CIDInMemoryCAS()
+    key = "labels/zarr.json"
+    original = legacy_entries[key]
+    updated_metadata = json.loads(original)
+    updated_metadata["attributes"]["title"] = "updated"
+    updated = json.dumps(updated_metadata).encode()
+
+    old_pointer: IPLDKind
+    writer: ZarrHAMTStore | ShardedZarrStore
+    if kind == "sharded-v2":
+        sharded = await ShardedZarrStore.open(cas, False, chunks_per_shard=2)
+        old_pointer = await cas.save(original, codec="raw")
+        await sharded.set_pointer(key, str(old_pointer))
+        writer = sharded
+    else:
+        hamt = await HAMT.build(cas, values_are_bytes=True)
+        writer = hamt_store(hamt, encrypted=kind == "encrypted")
+        await writer.set(key, PROTOTYPE.buffer.from_bytes(original))
+        old_pointer = await hamt.get_pointer(key)
+
+    reader = writer.with_read_only(True)
+    load_started = asyncio.Event()
+    finish_load = asyncio.Event()
+    load = cas.load
+
+    async def pause_old_load(
+        id: IPLDKind,
+        offset: int | None = None,
+        length: int | None = None,
+        suffix: int | None = None,
+    ) -> bytes:
+        if id == old_pointer:
+            load_started.set()
+            await finish_load.wait()
+        return await load(id, offset=offset, length=length, suffix=suffix)
+
+    monkeypatch.setattr(cas, "load", pause_old_load)
+    pending = asyncio.create_task(reader.get(key, PROTOTYPE, byte_range))
+    try:
+        await asyncio.wait_for(load_started.wait(), timeout=5)
+        if isinstance(writer, ShardedZarrStore):
+            new_pointer = await cas.save(updated, codec="raw")
+            await writer.set_pointer(key, str(new_pointer))
+        else:
+            await writer.set(key, PROTOTYPE.buffer.from_bytes(updated))
+    finally:
+        finish_load.set()
+        initial = await pending
+
+    assert initial is not None
+    latest = await reader.get(key, PROTOTYPE)
+    assert latest is not None
+    assert latest.to_bytes() == normalize_zarr_v3_metadata(updated)
+
+
+async def test_hamt_clone_reads_metadata_updates_and_deletes() -> None:
+    writer = ZarrHAMTStore(await HAMT.build(CIDInMemoryCAS(), values_are_bytes=True))
+    key = "zarr.json"
+    await writer.set(key, PROTOTYPE.buffer.from_bytes(b"old metadata"))
+    assert await writer.get(key, PROTOTYPE) is not None
+    reader = writer.with_read_only(True)
+
+    await writer.set(key, PROTOTYPE.buffer.from_bytes(b"new metadata"))
+    updated = await reader.get(key, PROTOTYPE, RangeByteRequest(0, 3))
+    assert updated is not None and updated.to_bytes() == b"new"
+    await writer.delete(key)
+    assert await reader.get(key, PROTOTYPE) is None

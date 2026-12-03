@@ -5,7 +5,7 @@ import zarr.core.buffer
 from Crypto.Cipher import ChaCha20_Poly1305
 from Crypto.Random import get_random_bytes
 
-from py_hamt._zarr_metadata import is_zarr_v3_metadata_key, normalize_zarr_v3_metadata
+from py_hamt._zarr_metadata import is_zarr_v3_metadata_key
 from py_hamt.hamt import HAMT
 from py_hamt.zarr_hamt_store import ZarrHAMTStore
 
@@ -30,7 +30,7 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
     - Since metadata is encrypted, standard Zarr tools cannot inspect the
       dataset without prior decryption using this store class.
     - There is no support for partial encryption or excluding variables.
-    - There is no metadata caching.
+    - Metadata is cached after decryption.
 
     #### Sample Code
     ```python
@@ -109,7 +109,6 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
             raise ValueError("Encryption key must be exactly 32 bytes long.")
         self.encryption_key = encryption_key
         self.header = header
-        self.metadata_read_cache: dict[str, bytes] = {}
 
     def with_read_only(self, read_only: bool = False) -> "SimpleEncryptedZarrHAMTStore":
         if read_only == self.read_only:
@@ -119,7 +118,7 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
         clone.hamt = self.hamt
         clone.encryption_key = self.encryption_key
         clone.header = self.header
-        clone.metadata_read_cache = self.metadata_read_cache
+        clone._metadata_read_cache = self._metadata_read_cache
         clone._forced_read_only = read_only  # safe; attribute is declared
         zarr.abc.store.Store.__init__(clone, read_only=read_only)
         return clone
@@ -165,19 +164,13 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
     ) -> zarr.core.buffer.Buffer | None:
         """@private"""
         try:
-            decrypted_val: bytes
-            is_metadata = is_zarr_v3_metadata_key(key)
-
-            if is_metadata and key in self.metadata_read_cache:
-                decrypted_val = self.metadata_read_cache[key]
+            if is_zarr_v3_metadata_key(key):
+                decrypted_val = await self._read_metadata(key, self._decrypt)
             else:
                 raw_val = cast(
                     bytes, await self.hamt.get(key)
                 )  # We know values received will always be bytes since we only store bytes in the HAMT
                 decrypted_val = self._decrypt(raw_val)
-                if is_metadata:
-                    decrypted_val = normalize_zarr_v3_metadata(decrypted_val)
-                    self.metadata_read_cache[key] = decrypted_val
             return prototype.buffer.from_bytes(decrypted_val)
         except KeyError:
             return None
@@ -191,5 +184,4 @@ class SimpleEncryptedZarrHAMTStore(ZarrHAMTStore):
         # Encrypt it
         encrypted_bytes = self._encrypt(raw_bytes)
         await self.hamt.set(key, encrypted_bytes)
-        if key in self.metadata_read_cache:
-            self.metadata_read_cache[key] = normalize_zarr_v3_metadata(raw_bytes)
+        self._update_metadata_cache(key, raw_bytes)
